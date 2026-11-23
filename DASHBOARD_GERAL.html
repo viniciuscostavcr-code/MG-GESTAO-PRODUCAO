@@ -397,12 +397,13 @@ function nomeMesAtual(){
 // Monta o objeto ABC a partir da tabela vendas_abc do Supabase
 // Busca e agrega os totais de um mês específico do banco.
 // Retorna {PADARIA:[fat,lucro,custo], CONFEITARIA:[fat,lucro,custo]} ou null se não houver dados.
-async function totaisDoMes(mesRef){
+async function totaisDoMes(mesRef,ateDia){
   try{
     var linhas=[];
     var offset=0,bloco=1000;
+    var fDia=ateDia?('&data=lte.'+mesRef+'-'+String(ateDia).padStart(2,'0')):'';
     while(true){
-      var parte=await sbGet('vendas_abc','select=setor,faturamento,lucro,custo_total&mes_ref=eq.'+encodeURIComponent(mesRef)+'&order=id.asc&limit='+bloco+'&offset='+offset);
+      var parte=await sbGet('vendas_abc','select=setor,faturamento,lucro,custo_total&mes_ref=eq.'+encodeURIComponent(mesRef)+fDia+'&order=id.asc&limit='+bloco+'&offset='+offset);
       if(!parte||parte.length===0)break;
       linhas=linhas.concat(parte);
       if(parte.length<bloco)break;
@@ -452,6 +453,7 @@ async function montarABCdoBanco(mesEscolhido){
   var diasMes={};
   var ultDiaSetor={};   // último dia com venda de cada setor (acusa setor sem importar)
   vendas.forEach(function(v){
+    if(String(v.setor||'').toUpperCase().trim()==='PASTELARIA')v.setor='CONFEITARIA';   // mesmo setor
     if(v.data)diasMes[v.data]=true;
     var codN=String(v.cod||'').trim().replace(/^0+/,'');
     var key=(codN?('#'+codN):(v.produto||''))+'|'+(v.setor||'');
@@ -518,6 +520,21 @@ async function montarABCdoBanco(mesEscolhido){
     }
   });
 
+  // 4b. Curva ABC do MÊS, calculada aqui pelo faturamento de cada setor:
+  //     A = produtos que somam até 80% da venda do setor · B = até 95% · C = o resto.
+  //     (A curva que vem no relatório do caixa é do DIA — o sistema novo agrupa
+  //     por dia e usa 5 classes, A–E — e a do último dia importado ficava valendo.)
+  var porSetorABC={};
+  produtos.forEach(function(p){ (porSetorABC[p.s]=porSetorABC[p.s]||[]).push(p); });
+  Object.keys(porSetorABC).forEach(function(s){
+    var l=porSetorABC[s].slice().sort(function(a,b){return b.fat-a.fat;});
+    var tot=l.reduce(function(t,p){return t+(p.fat>0?p.fat:0);},0), ac=0;
+    l.forEach(function(p){
+      var antes=ac; ac+=(p.fat>0?p.fat:0);
+      p.classe = (tot<=0) ? 'C' : (antes/tot<0.80 ? 'A' : (antes/tot<0.95 ? 'B' : 'C'));
+    });
+  });
+
   // 5. Totais por setor — ORDEM: [faturamento, lucro, custo]
   //    (é a ordem que o dashboard espera em pad26[0]/[1]/[2])
   function totSetor(setor){
@@ -562,7 +579,12 @@ async function montarABCdoBanco(mesEscolhido){
 
   // 6. Buscar o MESMO MÊS do ano anterior (ex: 2026-06 → 2025-06) pra comparação real
   var mesAnoAnterior=(parseInt(mes.slice(0,4),10)-1)+mes.slice(4); // '2025-06'
-  var tot25=await totaisDoMes(mesAnoAnterior);
+  // Mês ainda em andamento (último dia com venda antes do fim do mês):
+  // o ano anterior entra só até o MESMO dia — senão a queda é falsa.
+  var ultDiaMes=Object.keys(diasMes).sort().pop()||'';
+  var nDiasMes=new Date(parseInt(mes.slice(0,4),10),parseInt(mes.slice(5,7),10),0).getDate();
+  var ateDia=(ultDiaMes && parseInt(ultDiaMes.slice(8,10),10)<nDiasMes) ? parseInt(ultDiaMes.slice(8,10),10) : 0;
+  var tot25=await totaisDoMes(mesAnoAnterior, ateDia);
 
   // 7. Montar objeto final
   return {
@@ -579,6 +601,7 @@ async function montarABCdoBanco(mesEscolhido){
     _mes: mes,
     _mes25: mesAnoAnterior,
     _tem25: !!tot25,
+    _ate_dia: ateDia,
     _ult_setor: ultDiaSetor,
     precos_hist: precosHist,
     custo_ficha: custoFicha
@@ -724,7 +747,7 @@ async function serieDesperdicioMensal(){
   try{
     var offset=0,bloco=1000,linhas=[];
     while(true){
-      var parte=await sbGet('desperdicios','select=data,produto,cod,quantidade,unidade,setor&limit='+bloco+'&offset='+offset);
+      var parte=await sbGet('desperdicios','select=data,produto,cod,quantidade,unidade,setor&order=id.asc&limit='+bloco+'&offset='+offset);
       if(!parte||parte.length===0)break;
       linhas=linhas.concat(parte);
       if(parte.length<bloco)break;
@@ -846,9 +869,9 @@ function renderGeral(){
   const varFat=varPct(v.fat26,v.fat25),varLuc=varPct(v.luc26,v.luc25);
 
   let h='<div class="kpi-grid">';
-  h+='<div class="kpi dest"><div class="kpi-label">Faturamento '+nomeMesAtual()+'</div><div class="kpi-val">'+fmtR(v.fat26)+'</div><div class="kpi-trend" style="color:#A7D9BC">'+(varFat>=0?'▲':'▼')+' '+Math.abs(varFat).toFixed(1)+'% vs 2025</div></div>';
+  h+='<div class="kpi dest"><div class="kpi-label">Faturamento '+nomeMesAtual()+'</div><div class="kpi-val">'+fmtR(v.fat26)+'</div><div class="kpi-trend" style="color:#A7D9BC">'+(varFat>=0?'▲':'▼')+' '+Math.abs(varFat).toFixed(1)+'% vs '+anoAntComp()+(ABC._ate_dia?' (até dia '+ABC._ate_dia+')':'')+'</div></div>';
   h+='<div class="kpi"><div class="kpi-label">Lucro Bruto</div><div class="kpi-val" style="color:var(--grn)">'+fmtR(v.luc26)+'</div><div class="kpi-trend '+(varLuc>=0?'up':'down')+'">'+(varLuc>=0?'▲':'▼')+' '+Math.abs(varLuc).toFixed(1)+'%</div></div>';
-  h+='<div class="kpi"><div class="kpi-label">Margem Bruta</div><div class="kpi-val">'+pct(v.margem26)+'</div><div class="kpi-sub">2025: '+pct(v.margem25)+'</div></div>';
+  h+='<div class="kpi"><div class="kpi-label">Margem Bruta</div><div class="kpi-val">'+pct(v.margem26)+'</div><div class="kpi-sub">'+anoAntComp()+': '+pct(v.margem25)+'</div></div>';
   h+='<div class="kpi"><div class="kpi-label">CMV Geral</div><div class="kpi-val" style="color:'+(v.cmv26<=35?'var(--grn)':v.cmv26<=45?'var(--yellow)':'var(--red)')+'">'+pct(v.cmv26)+'</div><div class="kpi-sub">custo ÷ venda</div></div>';
   h+='</div>';
 
@@ -921,7 +944,7 @@ function filtrarRupturas(){
   var fSetor=(document.getElementById('fRupSetor')||{}).value||'TODOS';
   var fDias=parseInt((document.getElementById('fRupDias')||{}).value||'1',10);
   return ABC.produtos.filter(function(p){
-    if(p.fat<=300)return false;          // relevância (mesmo filtro do cálculo)
+    if(!ehRupturaValida(p))return false; // mesma régua da tela e do total
     if(p.ds<fDias)return false;          // mínimo de dias sem venda
     if(fSetor!=='TODOS'&&p.s!==fSetor)return false;
     var cls=p.classe||'C';
@@ -948,7 +971,7 @@ function ehRupturaValida(p){
 }
 function renderRuptura(){
   const rupt=ABC.ruptura_total||0;
-  let h='<div class="insight alert"><strong>🔴 Ruptura = venda perdida por falta de produto.</strong> Conta apenas produtos de giro regular (venderam em pelo menos metade dos dias) com faturamento relevante — produto esporádico não entra, pois dias sem venda dele são decisão de produção, não falta. É o vazamento invisível — o cliente que não achou o produto e foi embora.</div>';
+  let h='<div class="insight alert"><strong>🔴 Ruptura = venda perdida por falta de produto.</strong> Conta só produtos de giro real: venderam em pelo menos 2 dias do mês e faturam R$ 50 ou mais por dia quando estão na gôndola. Perda = venda média por dia × dias sem venda.</div>';
 
   h+='<div class="kpi-grid">';
   h+='<div class="kpi alerta"><div class="kpi-label">Venda perdida estimada</div><div class="kpi-val">'+fmtR(rupt)+'</div><div class="kpi-sub">no mês de '+nomeMesAtual()+'</div></div>';
@@ -1169,9 +1192,17 @@ let DIAS_POR_MES={};
 
 // Busca TODOS os meses disponíveis no banco (qualquer ano) com faturamento, lucro e custo
 // Usada pela "Linha do Tempo da Gestão" e pelo seletor de mês — se preenche conforme mais meses são importados
-async function serieMensalCompleta(forcar){
-  if(SERIE_CACHE&&!forcar)return SERIE_CACHE;
-  FAT_DIA={};
+// Vários gráficos pedem a série ao mesmo tempo: todos esperam a MESMA busca
+// (antes cada um fazia a sua, e o faturamento por dia era somado várias vezes).
+var SERIE_PROMESSA=null;
+function serieMensalCompleta(forcar){
+  if(SERIE_CACHE&&!forcar)return Promise.resolve(SERIE_CACHE);
+  if(SERIE_PROMESSA&&!forcar)return SERIE_PROMESSA;
+  SERIE_PROMESSA=_serieMensalCompletaBusca().then(function(r){SERIE_PROMESSA=null;return r;},function(e){SERIE_PROMESSA=null;throw e;});
+  return SERIE_PROMESSA;
+}
+async function _serieMensalCompletaBusca(){
+  var fatDia={};
   var porMes={}; // {'2025-03': {fat:0,luc:0,cus:0}, ...}
   var diasSet={};
   var ruptAgg={}; // {mes: {produto: {fat, dias}}}
@@ -1195,12 +1226,13 @@ async function serieMensalCompleta(forcar){
       porMes[m].luc+=Number(v.lucro)||0;
       porMes[m].cus+=Number(v.custo_total)||0;
       var st=(v.setor||'OUTROS').toUpperCase();
+      if(st==='PASTELARIA')st='CONFEITARIA';   // mesmo setor
       if(ehSetorSoPreco(st))return;   // fora das análises
       porMes[m].setores[st]=(porMes[m].setores[st]||0)+fatV;
       if(v.data){
         var dK=String(v.data).slice(0,10), sK=(st==='PASTELARIA')?'CONFEITARIA':st;
-        if(!FAT_DIA[dK])FAT_DIA[dK]={};
-        FAT_DIA[dK][sK]=(FAT_DIA[dK][sK]||0)+fatV;
+        if(!fatDia[dK])fatDia[dK]={};
+        fatDia[dK][sK]=(fatDia[dK][sK]||0)+fatV;
       }
       porMes[m].qtdSetores[st]=(porMes[m].qtdSetores[st]||0)+(Number(v.quantidade)||0);
       if(v.data){
@@ -1232,6 +1264,7 @@ async function serieMensalCompleta(forcar){
     DIAS_POR_MES={};
     Object.keys(diasSet).forEach(function(m){DIAS_POR_MES[m]=Object.keys(diasSet[m]).length;});
   }catch(e){console.log('Erro série mensal completa:',e.message);}
+  FAT_DIA=fatDia;
   SERIE_CACHE=porMes;
   return porMes;
 }
@@ -1368,7 +1401,7 @@ async function drawSetoresEvolucao(){
   // Gráfico 2: crescimento % vs mesmo mês do ano anterior, por setor
   var comparaveis=meses.filter(function(m){
     var ant=(parseInt(m.slice(0,4),10)-1)+m.slice(4);
-    return dados[ant];
+    return dados[ant] && !mesEhParcial(m) && !mesEhParcial(ant);   // só meses completos nos dois anos
   });
   var labelsC=comparaveis.map(function(m){
     return nomes[parseInt(m.slice(5,7),10)-1]+'/'+m.slice(2,4);
@@ -1513,7 +1546,8 @@ function renderComparativo(){
   let h='';
   h+='<div class="card" id="ateHojeBox"><div class="card-title">📅 Até a data de hoje × mesmo período do ano passado</div><div style="font-size:.78rem;color:var(--gray)">Carregando…</div></div>';
   if(tem25){
-    h+='<div class="insight"><strong>📅 '+nomeMesAtual()+' vs mesmo mês de '+anoAntComp()+'</strong> — mesmo mês, um ano depois.</div>';
+    h+='<div class="insight"><strong>📅 '+nomeMesAtual()+' vs mesmo mês de '+anoAntComp()+'</strong> — mesmo mês, um ano depois'
+      +(ABC._ate_dia?' (os dois <b>até o dia '+ABC._ate_dia+'</b>, porque o mês ainda não fechou)':'')+'.</div>';
   }else{
     h+='<div class="insight alert" style="display:block"><strong>⚠️ Sem dados de '+nomeMesAtual().split(' ')[0]+'/'+anoAntComp()+' no banco.</strong> A comparação ano a ano fica indisponível até você importar esse mês. Os valores "ano anterior" abaixo aparecem zerados. A linha do tempo no fim da página continua correta.</div>';
   }
@@ -2531,6 +2565,8 @@ function fmtPP(v){
 function montarListaPrecos(){
   var lista=[];
   FICHAS.forEach(function(f){
+    // Receita antiga, massa e preparo (sem código de produto) não são vendidos
+    if(/ANTIG[OA]\b/i.test(f.produto_nome||'')||String(f.grupo||'').toUpperCase()==='RECEITAS ANTIGAS'||!String(f.cod||'').trim())return;
     var t=custoTeoricoFicha(f);
     if(!t.preco&&!t.custo)return; // ficha vazia, ignora
     // Busca no ABC pelo código (ou nome)
@@ -2547,13 +2583,21 @@ function montarListaPrecos(){
       precoReal=abc.fat/abc.qtd;
       cmvReal=abc.fat>0?abc.cus/abc.fat:null;
     }
+    // CMV teórico = custo da ficha ÷ preço PRATICADO no caixa (o da ficha pode
+    // estar desatualizado). Só troca se a base (kg/un) do caixa for a mesma da ficha.
+    var precoFicha=t.preco;
+    if(precoReal>0 && abc && ((abc.un==='und')===(t.base==='und'))){
+      t.preco=precoReal; t.cmv=t.custo>0?t.custo/precoReal:null; t.fontePreco='caixa';
+    }
     lista.push({
       nome:f.produto_nome||'—',
       cod:f.cod||'',
       setor:(f.setor||'—').toUpperCase(),
       base:t.base,
       custoT:t.custo,       // custo teórico (ficha)
-      precoT:t.preco,       // preço cadastrado na ficha
+      precoT:t.preco,       // preço praticado (caixa) ou, sem venda, o da ficha
+      precoFicha:precoFicha,
+      fontePreco:t.fontePreco||'ficha',
       cmvT:t.cmv,           // CMV teórico
       custoR:custoReal,     // custo real (ABC)
       precoR:precoReal,     // preço médio real (ABC)
@@ -2870,7 +2914,7 @@ async function imprimirComparativo(){
   var meses=Object.keys(dados).sort();
   var comparaveis=meses.filter(function(m){
     var ant=(parseInt(m.slice(0,4),10)-1)+m.slice(4);
-    return dados[ant];
+    return dados[ant] && !mesEhParcial(m) && !mesEhParcial(ant);   // só meses completos nos dois anos
   });
   if(!comparaveis.length){alert('Sem meses comparáveis com o ano anterior.');return;}
 
