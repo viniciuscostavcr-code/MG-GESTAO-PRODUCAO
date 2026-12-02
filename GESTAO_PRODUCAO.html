@@ -1729,19 +1729,10 @@ async function imprimirLotesMassa(){
       ? '<b style="color:'+C.amber+';">🧈 Bolos da massa de trigo:</b> bata a massa do dia e separe para cada lote a massa do cartão + os adicionais.'
       : '')+'</div>';
 
-  // MASSAS BASE: a receita de 1 batida de cada massa compartilhada
-  var _massas=[], _visto={};
-  Object.keys(FICHAS_NOME||{}).forEach(function(k){
-    var m=FICHAS_NOME[k];
-    if(k.indexOf('massa ')!==0 || k==='massa bolo de trigo' || _visto[m.id]) return;
-    if(m.setor && SETOR && String(m.setor).toUpperCase()!==String(SETOR).toUpperCase()) return;
-    _visto[m.id]=1; _massas.push(m);
-  });
-  if(_massas.length){
-    _massas.sort(function(a,b){ return a.nome<b.nome?-1:1; });
-    h+='<div style="margin:10px 0 6px;padding:4px 10px;background:#1D4ED8;color:#fff;border-radius:6px;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;break-after:avoid;page-break-after:avoid;">Massas base — 1 batida</div>';
-    h+='<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;">';
-    _massas.forEach(function(m){
+  // Cartão com a receita de 1 batida de uma massa base (usado no topo e
+  // dentro de cada categoria cujos produtos levam essa massa)
+  function _cardMassa(m, span){
+    var h='';
       // maior quantidade primeiro (item em unidades, como ovos, conta ~50 g cada)
       var _pk=function(x){ return /^(un|und|unid)/i.test(String(x.un||'')) ? x.q*0.05 : x.q; };
       var ing=(m.outrosIng||[]).slice().sort(function(x,y){ return _pk(y)-_pk(x); });
@@ -1752,7 +1743,7 @@ async function imprimirLotesMassa(){
         var tam=[lim.min, Math.round((lim.min+lim.max)/2), lim.max];
         var th='padding:3px 5px;font-size:9px;font-weight:800;color:#fff;background:#1D4ED8;text-align:right;white-space:nowrap;';
         var td='padding:2.5px 5px;font-size:10px;border-bottom:1px solid #F3F3F1;';
-        h+='<div style="grid-column:span 2;border:1.3px solid #1D4ED8;border-radius:8px;overflow:hidden;break-inside:avoid;page-break-inside:avoid;">'
+        h+='<div style="grid-column:span '+(span||2)+';border:1.3px solid #1D4ED8;border-radius:8px;overflow:hidden;break-inside:avoid;page-break-inside:avoid;">'
           +'<div style="background:#1D4ED8;color:#fff;padding:4px 8px;display:flex;justify-content:space-between;align-items:baseline;gap:4px;">'
           +'<span style="font-size:11.5px;font-weight:900;">'+m.nome+'</span><span style="font-size:8.5px;font-weight:700;opacity:.9;">BATIDA POR KG DE FARINHA</span></div>'
           +'<table style="width:100%;border-collapse:collapse;"><tr><th style="'+th+'text-align:left;">Ingrediente</th>'
@@ -1764,7 +1755,7 @@ async function imprimirLotesMassa(){
         h+='<tr><td style="'+td+'color:'+C.gray+';">Rende (massa crua)</td>'
           +tam.map(function(t){ return '<td style="'+td+'text-align:right;font-weight:900;color:#1D4ED8;">'+_fmtNum(Math.round((m.rendimentoKg||0)*t/m.baseKg*10)/10)+' kg</td>'; }).join('')+'</tr>'
           +'</table></div>';
-        return;
+        return h;
       }
       h+='<div style="border:1.3px solid #1D4ED8;border-radius:8px;overflow:hidden;break-inside:avoid;page-break-inside:avoid;">'
         +'<div style="background:#1D4ED8;color:#fff;padding:4px 8px;display:flex;justify-content:space-between;align-items:baseline;gap:4px;">'
@@ -1777,7 +1768,22 @@ async function imprimirLotesMassa(){
       h+='<div style="margin-top:4px;font-size:9.5px;color:'+C.gray+';display:flex;justify-content:space-between;">'
         +'<span>Rende (massa crua)</span><b style="font-size:11.5px;color:#1D4ED8;">'+_fmtNum(Math.round((m.rendimentoKg||0)*100)/100)+' kg</b></div>'
         +'</div></div>';
-    });
+    
+    return h;
+  }
+  // MASSAS BASE: a receita de 1 batida de cada massa compartilhada
+  var _massas=[], _visto={};
+  Object.keys(FICHAS_NOME||{}).forEach(function(k){
+    var m=FICHAS_NOME[k];
+    if(k.indexOf('massa ')!==0 || k==='massa bolo de trigo' || _visto[m.id]) return;
+    if(m.setor && SETOR && String(m.setor).toUpperCase()!==String(SETOR).toUpperCase()) return;
+    _visto[m.id]=1; _massas.push(m);
+  });
+  if(_massas.length){
+    _massas.sort(function(a,b){ return a.nome<b.nome?-1:1; });
+    h+='<div style="margin:10px 0 6px;padding:4px 10px;background:#1D4ED8;color:#fff;border-radius:6px;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;break-after:avoid;page-break-after:avoid;">Massas base — 1 batida</div>';
+    h+='<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;">';
+    _massas.forEach(function(m){ h+=_cardMassa(m); });
     h+='</div>';
   }
 
@@ -1785,6 +1791,27 @@ async function imprimirLotesMassa(){
     var ci=cats[cat]||{cor:'#9CA3AF'};
     var lst=(porCat[cat]||[]).sort(function(x,y){ return x.nome<y.nome?-1:1; });
     h+='<div style="margin:10px 0 6px;padding:4px 10px;background:'+ci.cor+';color:#fff;border-radius:6px;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;break-after:avoid;page-break-after:avoid;">'+cat+'</div>';
+    // Massa base que os produtos desta categoria levam (ex.: MASSA HAMB/CACH):
+    // a receita dela vem logo aqui, antes dos cartões dos produtos.
+    var _mCat={}, _mFalta={};
+    lst.forEach(function(d){
+      (d.fic.outrosIng||[]).forEach(function(x){
+        var k=_normProdNome(x.nome||'');
+        if(k.indexOf('massa ')!==0 || k==='massa bolo de trigo') return;
+        var mf=FICHAS_NOME && FICHAS_NOME[k];
+        if(mf && mf.id!==d.fic.id) _mCat[mf.id]=mf; else if(!mf) _mFalta[_nomeInsumoCurto(x.nome,4)]=1;
+      });
+    });
+    var _ml=Object.keys(_mCat).map(function(id){return _mCat[id];});
+    if(_ml.length || Object.keys(_mFalta).length){
+      h+='<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:7px;">';
+      _ml.forEach(function(m){ h+=_cardMassa(m, 2); });
+      Object.keys(_mFalta).forEach(function(n){
+        h+='<div style="grid-column:span 2;border:1.3px dashed '+C.red+';border-radius:8px;padding:6px 9px;font-size:10px;color:'+C.red+';">'
+          +'⚠️ <b>'+n+'</b>: a receita desta massa não está cadastrada como ficha técnica. Cadastre uma ficha com o nome <b>'+String(n).toUpperCase()+'</b> (ingredientes da batida e o peso da massa pronta) para ela aparecer aqui.</div>';
+      });
+      h+='</div>';
+    }
     if(lst.length){
       h+='<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;">';
       lst.forEach(function(d){
@@ -4104,40 +4131,20 @@ const DIAS_ABR = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 
 // ── Urgência do produto (baseada no checklist) ──
 function _urgProd(prodId) {
-  const st = _getStatus(prodId);
-  if (st === 'cr') return 'cr';
-  if (st === 'at') return 'at';
-  return 'ok';
+  return 'ok';   // checklist desativado: sem urgência por estoque
 }
 function _sortKeyProd(p) {
-  var prodId = p.id;
-  var cfg    = CK_CFG[prodId];
-  var reg    = REGISTROS[prodId];
-  var classe = _getClasse(prodId);
-  var cOrd   = classe === 'A' ? 0 : classe === 'B' ? 1 : 2;
-
-  // Com dados de estoque e mínimo configurado → semáforo
-  if (cfg) {
-    var minTotal = (Number(cfg.qtd_minima_gondola) || 0)
-                 + (Number(cfg.qtd_minima_freezer) || 0);
-    var estoRaw  = _estoqueValProd(prodId);
-    if (minTotal > 0 && estoRaw !== null) {
-      var estoque = estoRaw;
-      var pct     = estoque / minTotal;
-      var limCr   = classe === 'A' ? 1.0 : classe === 'B' ? 0.8 : 0.7;
-      var limAt   = classe === 'A' ? 1.3 : classe === 'B' ? 1.1 : 1.0;
-      if (estoque === 0) return cOrd;       // 0-2  zerado por classe
-      if (pct < limCr)   return 3 + cOrd;  // 3-5  crítico por classe
-      if (pct < limAt)   return 6;         // 6    atenção (qualquer classe)
-      return 7 + cOrd;                     // 7-9  ok por classe
-    }
+  // Ordem da produção = faturamento: posição do produto no ranking de venda
+  // dos últimos 30 dias importados (mais vendido primeiro). Produto sem venda
+  // no período vai para o fim, na ordem do cadastro. (O checklist, que antes
+  // definia esta ordem, está desativado.)
+  var curva = ABC_VENDAS[SETOR];
+  if (curva && curva._ok) {
+    var cod = String(p && p.cod || '').trim().replace(/^0+/, '');
+    var pos = curva['_pos_' + cod];
+    if (pos !== undefined) return pos;
   }
-
-  // Fallback sem checklist: urgência existente
-  var u = _urgProd(prodId);
-  if (u === 'cr') return 3 + cOrd;
-  if (u === 'at') return 6;
-  return 7 + cOrd;
+  return 100000;
 }
 // Mantida só para compatibilidade — ignora o sortKey (que mistura classe)
 function _urgEmoji(sortKey) {
@@ -4146,17 +4153,7 @@ function _urgEmoji(sortKey) {
 
 // Semáforo unificado: 🔴 < 50% do mínimo, 🟡 50-99%, 🟢 ≥ 100%
 function _urgEmojiProd(prodId) {
-  var cfg = CK_CFG[prodId];
-  if (!cfg) return '';
-  var minTotal = (Number(cfg.qtd_minima_gondola) || 0)
-               + (Number(cfg.qtd_minima_freezer) || 0);
-  if (minTotal === 0) return '';
-  var estoque = _estoqueValProd(prodId);
-  if (estoque === null) return '';
-  var pct = estoque / minTotal;
-  if (pct < 0.5) return '🔴'; // crítico — abaixo de 50% do mínimo
-  if (pct < 1.0) return '🟡'; // atenção — abaixo do mínimo
-  return '🟢';                // ok — igual ou acima do mínimo
+  return '';     // checklist desativado: sem 🔴🟡🟢
 }
 
 // ── Semáforo de estoque vs mínimo configurado ──
@@ -4186,17 +4183,7 @@ function _corLinhaProd(prodId) {
   return '';
 }
 function _estoqueIco(prodId) {
-  var cfg = CK_CFG[prodId];
-  if (!cfg) return '';
-  var estoque = _estoqueValProd(prodId);
-  if (estoque === null) return '';
-  var minTotal = (Number(cfg.qtd_minima_gondola) || 0)
-               + (Number(cfg.qtd_minima_freezer) || 0);
-  if (minTotal === 0) return '';
-  var pct = estoque / minTotal;
-  if (pct < 0.5) return '<span title="Crítico — abaixo de 50% do mínimo">🔴</span>';
-  if (pct < 1.0) return '<span title="Atenção — abaixo do mínimo">🟡</span>';
-  return '<span title="Estoque OK">🟢</span>';
+  return '';     // checklist desativado
 }
 
 // ── Agrupamento ──
@@ -4698,7 +4685,7 @@ function _popularBodyTabela(dias, hoje) {
     grupos[g].push(p);
   });
 
-  // Dentro de cada grupo, ordena pelo semáforo de urgência
+  // Dentro de cada grupo, ordena pelo faturamento (mais vendido primeiro)
   Object.keys(grupos).forEach(function(g) {
     try {
       grupos[g].sort(function(a, b){ return _sortKeyProd(a) - _sortKeyProd(b); });
@@ -5520,6 +5507,8 @@ function abrirConfirmarHoje() {
 }
 
 function _renderConfirmarHoje(vw) {
+  // A ordem dos produtos vem da curva de vendas: se ainda não carregou, carrega e redesenha
+  if (!ABC_VENDAS[SETOR]) { carregarCurvaABC().then(function(){ if (PROD_VIEW==='hoje') _renderConfirmarHoje(vw); }); }
   const hoje     = _today();
   const dsem     = _diaSemNum(hoje); // 0=dom
   const isDom    = dsem === 0;
@@ -5543,8 +5532,8 @@ function _renderConfirmarHoje(vw) {
     const sA = lA.qtd > 0 || !!(PROD_ITENS[`${a.id}_${hoje}`]);
     const sB = lB.qtd > 0 || !!(PROD_ITENS[`${b.id}_${hoje}`]);
     if (sA !== sB) return sA ? -1 : 1;
-    if (sA) return _sortKeyProd(a) - _sortKeyProd(b);
-    return a.nome.localeCompare(b.nome, 'pt-BR');
+    const d = _sortKeyProd(a) - _sortKeyProd(b);   // mais vendido primeiro
+    return d !== 0 ? d : a.nome.localeCompare(b.nome, 'pt-BR');
   });
 
   // Contagem de confirmados
@@ -5779,14 +5768,14 @@ function _buildPhojeCard(p, hoje, dsem, idx) {
   })();
 
   let alertHtml = '';
-  if (ckSt === 'cr' && ckVal !== null) {
+  if (false) {   // checklist desativado — alerta de estoque crítico desligado
     alertHtml = `<div class="phoje-alert">⚠️ Crítico no checklist: ${ckVal}${und.toLowerCase()}</div>`;
   }
 
   const _planHoje = (Number(lote.qtd)||0) > 0;
   const cardCls = (isDone ? 'done' : urg==='cr'?'cr':urg==='at'?'at':'') + (_planHoje ? ' hojeplan' : '');
   const urgE = _urgEmojiProd(p.id);
-  const classe = _getClasse(p.id);
+  const classe = _classeProduto(p, ABC_VENDAS[SETOR]||{});   // curva ABC de vendas (30 dias)
   const abcBadge = '<span class="phoje-abc abc-' + classe.toLowerCase() + '">' + classe + '</span>';
 
   // Sugestão baseada em venda real + lote da ficha — independente do que
