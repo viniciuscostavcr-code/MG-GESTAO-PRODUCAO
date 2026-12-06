@@ -36,7 +36,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;background:var(
 .btn-print-top{padding:6px 10px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.2);border-radius:8px;color:#fff;font-size:.78rem;cursor:pointer;font-family:inherit;}
 
 .tabs{display:flex;background:#fff;border-bottom:1px solid var(--border);flex-shrink:0;overflow-x:auto;}
-.tab{flex:1;min-width:78px;padding:13px 6px;font-size:.7rem;font-weight:600;color:var(--gray);cursor:pointer;border:none;background:none;font-family:inherit;border-bottom:2.5px solid transparent;transition:all .15s;white-space:nowrap;}
+.tab{flex:1 0 auto;min-width:78px;padding:13px 6px;font-size:.7rem;font-weight:600;color:var(--gray);cursor:pointer;border:none;background:none;font-family:inherit;border-bottom:2.5px solid transparent;transition:all .15s;white-space:nowrap;}
 .tab.on{color:var(--grn);border-bottom-color:var(--grn);}
 
 #app{height:100%;display:flex;flex-direction:column;}
@@ -118,6 +118,12 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;background:var(
 .ptable td:first-child{text-align:left;font-weight:600;color:var(--brown);max-width:130px;overflow:hidden;text-overflow:ellipsis;}
 .ptable tr:nth-child(even){background:#FAFAF8;}
 .pscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;border:1px solid var(--border);}
+/* Programação do mês: 1ª coluna fixa ao rolar para o lado */
+.prog-t td:first-child{max-width:190px;min-width:118px;white-space:normal;line-height:1.25;position:sticky;left:0;background:#fff;z-index:1;}
+.prog-t tr:nth-child(even) td:first-child{background:#FAFAF8;}
+.prog-t th:first-child{position:sticky;left:0;z-index:3;}
+.prog-t th.atual{background:var(--grn);}
+.prog-t td.atual{background:#EEF7F1;}
 .psearch{width:100%;padding:10px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:16px;font-family:inherit;margin-bottom:10px;}
 .cmv-ok{color:var(--grn);font-weight:700;}
 .cmv-warn{color:var(--yellow);font-weight:700;}
@@ -156,6 +162,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;background:var(
 
   <div class="tabs">
     <button class="tab on" onclick="mudarTab('geral',this)">📊 Geral</button>
+    <button class="tab" onclick="mudarTab('programacao',this)">🗓️ Programação</button>
     <button class="tab" onclick="mudarTab('vendas',this)">💰 Vendas</button>
     <button class="tab" onclick="mudarTab('ruptura',this)">🔴 Ruptura</button>
     <button class="tab" onclick="mudarTab('produtos',this)">📋 Produtos</button>
@@ -168,6 +175,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;background:var(
 
   <div class="content">
     <div class="pane on" id="pane-geral"><div id="geralBox"><div class="loading"><div class="spin"></div>Carregando...</div></div></div>
+    <div class="pane" id="pane-programacao"><div id="programacaoBox"></div></div>
     <div class="pane" id="pane-vendas"><div id="vendasBox"></div></div>
     <div class="pane" id="pane-ruptura"><div id="rupturaBox"></div></div>
     <div class="pane" id="pane-produtos"><div id="produtosBox"></div></div>
@@ -627,6 +635,7 @@ function mudarTab(nome,el){
   if(nome==='gargalos')setTimeout(drawGargalosCharts,50);
   if(nome==='operacao')setTimeout(drawOperacaoChart,50);
   if(nome==='conferencia')renderConferencia();
+  if(nome==='programacao')renderProgramacao();
 }
 
 async function carregarOperacao(){
@@ -3275,6 +3284,733 @@ function imprimirDashboard(){
 }
 
 // INIT — tenta carregar do banco; se falhar, usa o embutido
+// ════════════════════════════════════════════════════════════════
+// 🗓️ PROGRAMAÇÃO DO MÊS
+// Previsão de venda de cada produto, para planejar a produção:
+//   venda de cada dia do MESMO MÊS DO ANO PASSADO
+//   × ritmo atual do produto (últimos 28 dias ÷ os mesmos 28 dias
+//     do ano passado, alinhados pelo dia da semana).
+// Os dias que já passaram usam a venda real.
+// ════════════════════════════════════════════════════════════════
+var PROG={mes:'',setor:'TODOS',vista:'mes',busca:'',todos:false,carregando:false};
+var PROG_CACHE={};
+var PROG_JANELA=28;
+// Versões que saem da mesma massa (caixa, mini, kit): somadas para calcular as receitas
+var PROG_FAMILIAS=[
+  {nome:'Panetone',emoji:'🎄',ficha:'1556',cods:['1556','1561','5217789','521789','2020','683']},
+  {nome:'Chocotone',emoji:'🍫',ficha:'4242',cods:['4242','7517','6123665','5212']}
+];
+// Revenda e terceirizados (caso algum ainda esteja nos setores de produção)
+var PROG_REVENDA_COD=['9297','700083496676','700083496683','700083399915','700083496690','606529314651',
+  '700083399878','5129','9773','6849','5331','9770','9774','6582','7898331012662','7891962027395'];
+var PROG_MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+var PROG_MESES_C=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+var PROG_DOW=['dom','seg','ter','qua','qui','sex','sáb'];
+
+function _pgISO(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function _pgDt(iso){var p=String(iso).split('-');return new Date(+p[0],(+p[1])-1,+(p[2]||1),12);}
+function _pgMais(iso,n){var d=_pgDt(iso);d.setDate(d.getDate()+n);return _pgISO(d);}
+function _pgDiasMes(mes){var p=mes.split('-');return new Date(+p[0],+p[1],0).getDate();}
+function _pgMesHoje(desloc){var d=new Date();d.setHours(12);d.setDate(1);d.setMonth(d.getMonth()+(desloc||0));return _pgISO(d).slice(0,7);}
+function _pgMesLY(mes){return (parseInt(mes.slice(0,4),10)-1)+mes.slice(4,7);}
+function _pgNomeMes(mes,curto){var i=parseInt(mes.slice(5,7),10)-1;return curto?(PROG_MESES_C[i]+'/'+mes.slice(2,4)):(PROG_MESES[i]+'/'+mes.slice(0,4));}
+function _pgDia(mes,dd){return mes+'-'+String(dd).padStart(2,'0');}
+function _pgDow(mes,dd){return PROG_DOW[_pgDt(_pgDia(mes,dd)).getDay()];}
+function _pgBR(iso){return iso.slice(8,10)+'/'+iso.slice(5,7);}
+function _pgSetoresSel(){return PROG.setor==='TODOS'?['PADARIA','CONFEITARIA']:[PROG.setor];}
+function _pgNomeSetor(s){return s==='PADARIA'?'Padaria':(s==='CONFEITARIA'?'Confeitaria':s);}
+
+function _pgFmtQ(q,un){
+  q=q||0;
+  if(un==='und')return Math.round(q).toLocaleString('pt-BR');
+  if(Math.abs(q)<10)return q.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+  return Math.round(q).toLocaleString('pt-BR');
+}
+function _pg1(v){return (v||0).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});}
+function _pgUnTxt(un){return un==='und'?'un':'kg';}
+function _pgKgUn(kg,un){
+  var a=[];
+  if(kg>0.05)a.push(_pgFmtQ(kg,'kg')+' kg');
+  if(un>0.5)a.push(_pgFmtQ(un,'und')+' un');
+  return a.length?a.join(' + '):'0';
+}
+function _pgRk(v){
+  v=v||0;
+  if(v>=1000)return 'R$ '+(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:v>=10000?0:1})+' mil';
+  return 'R$ '+Math.round(v);
+}
+function _pgPct(r){var v=Math.round((r-1)*100);return (v>0?'+':'')+v+'%';}
+function _pgRitmoHTML(r,titulo){
+  if(r===null||r===undefined||!isFinite(r))return '<span style="color:var(--gray)">—</span>';
+  var v=Math.round((r-1)*100), cor=v>=3?'var(--grn)':(v<=-3?'var(--red)':'var(--gray)');
+  return '<span style="font-weight:700;color:'+cor+'"'+(titulo?' title="'+titulo+'"':'')+'>'+_pgPct(r)+'</span>';
+}
+
+// Produção da casa: fica fora revenda, terceirizado e o que não é produzido aqui
+function _pgForaDaProducao(cod,nome){
+  var c=_normCod(cod);
+  if(c.length>=12)return true;                        // código de barras = revenda
+  if(PROG_REVENDA_COD.indexOf(c)>=0)return true;
+  if(foraDaConferencia(c))return true;                // palmier, chantilly
+  return /DEL PERNAMB|GALETO|BAUDUCCO/i.test(nome||'');
+}
+
+// Unidade de venda: mapa do ABC → "UN"/"KG" no nome → quantidade sempre inteira = unidade
+// (mesmo critério do ABC do mês)
+function _pgUnidade(p){
+  if(ABC&&ABC.und_map&&ABC.und_map[p.nome])return ABC.und_map[p.nome];
+  var n=String(p.nome||'').toUpperCase();
+  if(/\bUND?\b|\bUNID\b|UND\.|\bUN$/.test(n))return 'und';
+  if(/\bKG\b/.test(n))return 'kg';
+  var inteiro=(p.intTY!==null)?p.intTY:p.intLY;
+  return inteiro?'und':'kg';
+}
+// Peso da unidade: cadastro de produtos ou o peso escrito no nome ("500G", "1KG")
+function _pgPesoUn(cod,nome){
+  var pk=PESO_UN_COD[_normCod(cod)]||0;
+  if(pk>0)return pk;
+  var m=String(nome||'').toUpperCase().match(/(\d+(?:[.,]\d+)?)\s*(KG|GR|G)\b/);
+  if(m){var n=parseFloat(m[1].replace(',','.'));if(n>0)return m[2]==='KG'?n:n/1000;}
+  return 0;
+}
+// Ficha ativa do produto (as receitas antigas ficam de fora)
+function _pgFicha(cod){
+  var c=_normCod(cod);if(!c)return null;
+  var achou=null;
+  (FICHAS||[]).forEach(function(f){
+    if(achou||_normCod(f.cod)!==c)return;
+    if(/ANTIG[OA]\b/i.test(f.produto_nome||'')||String(f.grupo||'').toUpperCase()==='RECEITAS ANTIGAS')return;
+    achou=f;
+  });
+  return achou;
+}
+// Quanto 1 receita rende, na unidade em que o produto é vendido
+function _pgRend(f,un,cod){
+  if(!f)return 0;
+  var rk=parseFloat(f.rendimento_kg)||0, ru=parseFloat(f.rendimento_unid)||0;
+  if(!rk){
+    var pb=0;
+    (FICHA_ITENS[f.id]||[]).forEach(function(it){pb+=parseFloat(it.qtd_bruta)||parseFloat(it.qtd_liquida)||0;});
+    rk=pb*(parseFloat(f.fator_coccao)||1);
+  }
+  if(un==='und'){
+    if(ru>0)return ru;
+    var pk=_pgPesoUn(cod,f.produto_nome);
+    return (pk>0&&rk>0)?rk/pk:0;
+  }
+  return rk;
+}
+
+// Busca as vendas das faixas de datas (junta as que se encostam)
+async function _pgBuscar(faixas){
+  faixas=faixas.filter(function(f){return f[0]&&f[1]&&f[0]<=f[1];})
+    .sort(function(a,b){return a[0]<b[0]?-1:(a[0]>b[0]?1:0);});
+  var un=[];
+  faixas.forEach(function(f){
+    var u=un[un.length-1];
+    if(u&&f[0]<=_pgMais(u[1],1)){if(f[1]>u[1])u[1]=f[1];}
+    else un.push([f[0],f[1]]);
+  });
+  var partes=await Promise.all(un.map(function(f){
+    return sbGetAll('vendas_abc','select=data,setor,cod,produto,quantidade,faturamento&data=gte.'+f[0]+'&data=lte.'+f[1]);
+  }));
+  return [].concat.apply([],partes);
+}
+
+async function _pgCalcular(mes){
+  await serieMensalCompleta();
+  var diasImp=Object.keys(FAT_DIA).filter(function(k){
+    var x=FAT_DIA[k]||{};return ((x.PADARIA||0)+(x.CONFEITARIA||0))>0;
+  }).sort();
+  if(!diasImp.length)return {mes:mes,erro:'Ainda não há vendas importadas.'};
+  var D=diasImp[diasImp.length-1];   // último dia com venda importada
+  var ultSetor={PADARIA:'',CONFEITARIA:''};
+  diasImp.forEach(function(k){var x=FAT_DIA[k];['PADARIA','CONFEITARIA'].forEach(function(s){if((x[s]||0)>0)ultSetor[s]=k;});});
+
+  if(!FICHAS||!FICHAS.length){try{await carregarFichas();}catch(e){}}
+  if(!Object.keys(PESO_UN_COD).length){
+    try{
+      var cad=await sbGet('produtos','select=cod,peso_unidade_kg&limit=3000');
+      (cad||[]).forEach(function(p){var pk=parseFloat(p.peso_unidade_kg)||0;if(pk>0&&p.cod)PESO_UN_COD[_normCod(p.cod)]=pk;});
+    }catch(e){}
+  }
+
+  var nD=_pgDiasMes(mes), mesLY=_pgMesLY(mes), nDLY=_pgDiasMes(mesLY);
+  var iniM=_pgDia(mes,1), fimM=_pgDia(mes,nD), iniLY=_pgDia(mesLY,1), fimLY=_pgDia(mesLY,nDLY);
+  var wFim=D, wIni=_pgMais(D,-(PROG_JANELA-1));
+  var wFimLY=_pgMais(D,-364), wIniLY=_pgMais(wFimLY,-(PROG_JANELA-1));   // 364 dias = mesmo dia da semana
+  var diaD=D<iniM?0:(D>fimM?nD:+D.slice(8,10));                        // último dia do mês com venda real
+  var faixas=[[wIni,wFim],[wIniLY,wFimLY],[iniLY,fimLY]];
+  if(diaD>0)faixas.push([iniM,_pgDia(mes,diaD)]);
+  var linhas=await _pgBuscar(faixas);
+
+  function novoSetor(){return {lyM:0,lyW:0,tyW:0,tyM:0,lyWnf:0,lyDia:{},lyDiaNF:{},tyDia:{},prevDia:{},dLyM:{},dLyW:{},dTyW:{}};}
+  var S={PADARIA:novoSetor(),CONFEITARIA:novoSetor()};
+  var FAM={};PROG_FAMILIAS.forEach(function(fm){fm.cods.forEach(function(c){FAM[c]=1;});});
+  var P={};
+  linhas.forEach(function(v){
+    var s=normSetor(v.setor);
+    if(s!=='PADARIA'&&s!=='CONFEITARIA')return;
+    if(_pgForaDaProducao(v.cod,v.produto))return;
+    var dt=String(v.data||'').slice(0,10);if(dt.length<10)return;
+    var q=Number(v.quantidade)||0, f=Number(v.faturamento)||0;
+    var c=_normCod(v.cod), k=c?('#'+c):('@'+normNome(v.produto));
+    var p=P[k];
+    if(!p)p=P[k]={cod:c,nome:v.produto||'',setor:s,dtNome:'',
+      lyM:{q:0,f:0},lyW:{q:0,f:0,dias:{}},tyW:{q:0,f:0,prim:'',dias:{}},tyM:{q:0,f:0},lyDia:{},tyDia:{},intTY:null,intLY:null};
+    if(dt>=p.dtNome){p.dtNome=dt;if(v.produto)p.nome=v.produto;p.setor=s;}   // nome e setor mais recentes
+    var X=S[s], inteiro=Math.abs(q-Math.round(q))<1e-6;
+    if(dt>=wIni)p.intTY=(p.intTY===null?true:p.intTY)&&inteiro;   // quantidade inteira = vendido por unidade
+    else p.intLY=(p.intLY===null?true:p.intLY)&&inteiro;
+    if(dt>=iniLY&&dt<=fimLY){
+      var d1=+dt.slice(8,10);
+      p.lyM.q+=q;p.lyM.f+=f;
+      if(!p.lyDia[d1])p.lyDia[d1]={q:0,f:0};
+      p.lyDia[d1].q+=q;p.lyDia[d1].f+=f;
+      X.lyM+=f;X.lyDia[d1]=(X.lyDia[d1]||0)+f;X.dLyM[dt]=1;
+      if(!FAM[c])X.lyDiaNF[d1]=(X.lyDiaNF[d1]||0)+f;
+    }
+    if(dt>=wIniLY&&dt<=wFimLY){
+      p.lyW.q+=q;p.lyW.f+=f;X.lyW+=f;X.dLyW[dt]=1;
+      if(q>0)p.lyW.dias[dt]=1;
+      if(!FAM[c])X.lyWnf+=f;
+    }
+    if(dt>=wIni&&dt<=wFim){
+      p.tyW.q+=q;p.tyW.f+=f;X.tyW+=f;X.dTyW[dt]=1;
+      if(q>0){p.tyW.dias[dt]=1;if(!p.tyW.prim||dt<p.tyW.prim)p.tyW.prim=dt;}
+    }
+    if(diaD>0&&dt>=iniM&&dt<=fimM){
+      var d2=+dt.slice(8,10);
+      p.tyM.q+=q;p.tyM.f+=f;
+      if(!p.tyDia[d2])p.tyDia[d2]={q:0,f:0};
+      p.tyDia[d2].q+=q;p.tyDia[d2].f+=f;
+      X.tyM+=f;X.tyDia[d2]=(X.tyDia[d2]||0)+f;
+    }
+  });
+
+  // Dias com venda do setor em cada janela (= loja aberta e venda importada).
+  // Padrão do setor: quanto cada dia do mês do ano passado vendeu sobre um dia comum
+  // das 4 semanas de comparação (sem panetone/chocotone, que distorcem).
+  ['PADARIA','CONFEITARIA'].forEach(function(s){
+    var X=S[s];
+    X.oLW=Object.keys(X.dLyW).length;X.oTW=Object.keys(X.dTyW).length;
+    X.nLyM=Object.keys(X.dLyM).length;
+    X.temLY=X.nLyM>0;
+    // Mais de 4 dias sem venda no mês do ano passado = importação incompleta:
+    // esses dias contam como dia comum (senão a previsão zera neles)
+    X.lyIncompleto=X.temLY&&X.nLyM<nDLY-4;
+    var base=X.oLW>0?X.lyWnf/X.oLW:0;
+    X.saz={};
+    for(var dd=1;dd<=nDLY;dd++){
+      if(!X.temLY||!(base>0))X.saz[dd]=1;
+      else if(X.dLyM[_pgDia(mesLY,dd)])X.saz[dd]=(X.lyDiaNF[dd]||0)/base;
+      else X.saz[dd]=X.lyIncompleto?1:0;        // loja fechada (ex.: 25/12)
+    }
+  });
+
+  var lista=Object.keys(P).map(function(k){return P[k];});
+  lista.forEach(function(p){
+    var X=S[p.setor];
+    var pLY=p.lyW.q>0?p.lyW.f/p.lyW.q:(p.lyM.q>0?p.lyM.f/p.lyM.q:0);
+    var pTY=p.tyW.q>0?p.tyW.f/p.tyW.q:(p.tyM.q>0?p.tyM.f/p.tyM.q:0);
+    // Preço por "unidade" mudou demais = a unidade mudou na troca do sistema (kg ↔ un):
+    // converte a quantidade do ano passado para a unidade de hoje (via R$)
+    p.conv=1;
+    if(pLY>0&&pTY>0){var rz=pTY/pLY;if(rz>2.5||rz<0.4)p.conv=pLY/pTY;}
+    p.preco=pTY||pLY;
+    p.un=_pgUnidade(p);
+    p.ly=Math.max(0,p.lyM.q)*p.conv;
+    p.dLW=Object.keys(p.lyW.dias).length;
+    p.qLW=Math.max(0,p.lyW.q)*p.conv;p.qTW=Math.max(0,p.tyW.q);
+    p.rLW=X.oLW>0?p.qLW/X.oLW:0;          // venda por dia, ano passado
+    p.rTW=X.oTW>0?p.qTW/X.oTW:0;          // venda por dia, agora
+    p.ritmoProd=(p.rLW>0&&p.rTW>0)?p.rTW/p.rLW:null;
+  });
+
+  // Ritmo do setor: em R$ por dia (mostrado) e em volume (média dos produtos, pesada pela venda)
+  ['PADARIA','CONFEITARIA'].forEach(function(s){
+    var X=S[s], num=0, den=0;
+    lista.forEach(function(p){
+      if(p.setor!==s||!p.ritmoProd||p.lyW.f<=0)return;
+      num+=p.lyW.f*Math.min(5,Math.max(0.2,p.ritmoProd));den+=p.lyW.f;
+    });
+    X.ritmoR=(X.lyW>0&&X.oLW>0&&X.oTW>0)?(X.tyW/X.oTW)/(X.lyW/X.oLW):null;
+    X.ritmoV=den>0?num/den:(X.ritmoR||1);
+  });
+
+  var prods=[],parados=[];
+  lista.forEach(function(p){
+    var X=S[p.setor], rs=X.ritmoV||1;
+    var temLyM=p.lyM.q>0, temLyW=p.qLW>0, temTyW=p.qTW>0, qImp=null, usaLY=X.temLY;
+    if(usaLY&&temLyW&&temTyW){
+      p.tipo='normal';p.ritmo=p.ritmoProd;
+      // Peso do padrão do próprio produto: quem vende pouco segue mais o padrão do setor
+      p.w=p.lyW.f/(p.lyW.f+200);
+      // Vende todo dia (85%+ dos dias): dia de loja aberta sem venda no ano passado
+      // = faltou produto. Completa com a venda normal daquele dia.
+      p.diasFalta=0;
+      var diario=X.oLW>0&&p.dLW>=0.85*X.oLW, rSel=p.dLW>0?p.qLW/p.dLW:0;
+      qImp={};
+      for(var d1=1;d1<=nDLY;d1++){
+        var b1=p.lyDia[d1], q1=b1?Math.max(0,b1.q)*p.conv:0, aberto=!!X.dLyM[_pgDia(mesLY,d1)];
+        if(!aberto&&X.lyIncompleto)q1=p.rLW;      // dia não importado: conta como dia comum
+        else if(q1<=0&&diario&&aberto&&X.saz[d1]>0){q1=rSel*X.saz[d1];p.diasFalta++;}
+        qImp[d1]=q1;
+      }
+    }else if(usaLY&&temLyM&&(temTyW||!temLyW)){
+      p.tipo='sazonal';p.ritmo=rs;            // só vendeu nessa época: segue o ritmo do setor
+    }else if(temLyW&&!temTyW&&p.tyM.q<=0){
+      p.tipo='parado';parados.push(p);return;
+    }else if(usaLY&&temLyW&&!temTyW){
+      p.tipo='sazonal';p.ritmo=rs;            // (raro) vendeu no começo do mês, fora das 4 semanas
+    }else if(temTyW||p.tyM.q>0){
+      p.tipo='novo';
+      var ini=(p.tyW.prim&&p.tyW.prim>wIni)?p.tyW.prim:wIni;
+      var nd=Math.round((_pgDt(wFim)-_pgDt(ini))/864e5)+1;
+      p.porDia=temTyW?p.qTW/Math.max(7,nd):0;
+    }else return;
+
+    var vend=0,vendF=0,falta=0,dia=[];
+    for(var dd=1;dd<=nD;dd++){
+      var real=null,prev=0,dL=Math.min(dd,nDLY);
+      if(dd<=diaD){var t=p.tyDia[dd];real=t?t.q:0;vend+=real;vendF+=t?t.f:0;}
+      else{
+        if(p.tipo==='normal'){
+          // venda por dia de agora × peso daquele dia no ano passado
+          var sp=p.rLW>0?qImp[dL]/p.rLW:0;
+          prev=p.rTW*(p.w*sp+(1-p.w)*X.saz[dL]);
+        }else if(p.tipo==='sazonal'){
+          var b2=p.lyDia[dL];prev=b2?Math.max(0,b2.q)*p.conv*p.ritmo:0;
+        }else prev=(p.porDia||0)*X.saz[dL];
+        falta+=prev;
+        X.prevDia[dd]=(X.prevDia[dd]||0)+prev*p.preco;
+      }
+      dia.push({real:real,prev:prev});
+    }
+    p.dia=dia;p.vend=vend;p.vendF=vendF;p.falta=falta;p.prev=vend+falta;
+    p.prevF=vendF+falta*p.preco;
+    p.ficha=_pgFicha(p.cod);
+    p.rend=_pgRend(p.ficha,p.un,p.cod);
+    prods.push(p);
+  });
+
+  // Semanas de segunda a domingo (semana com menos de 3 dias junta com a vizinha)
+  var semanas=[],cur=null;
+  for(var dd=1;dd<=nD;dd++){
+    if(!cur||_pgDt(_pgDia(mes,dd)).getDay()===1){cur={ini:dd,fim:dd};semanas.push(cur);}else cur.fim=dd;
+  }
+  if(semanas.length>1&&semanas[0].fim-semanas[0].ini<2){semanas[1].ini=semanas[0].ini;semanas.shift();}
+  var ul=semanas.length-1;
+  if(ul>0&&semanas[ul].fim-semanas[ul].ini<2){semanas[ul-1].fim=semanas[ul].fim;semanas.pop();}
+
+  var avisos=[];
+  if(D<_pgMais(_pgISO(new Date()),-7))avisos.push('A última venda importada é de '+_pgBR(D)+'/'+D.slice(0,4)+'. Importe as vendas recentes para o ritmo ficar atual.');
+  ['PADARIA','CONFEITARIA'].forEach(function(s){
+    var nm=_pgNomeSetor(s), X=S[s];
+    var nLyM=Object.keys(X.dLyM).length, nLyW=Object.keys(X.dLyW).length;
+    if(!nLyM)avisos.push(nm+': não há vendas de '+_pgNomeMes(mesLY)+' no banco. Importe para a previsão usar o ano passado.');
+    else if(nLyM<nDLY-4)avisos.push(nm+': '+_pgNomeMes(mesLY)+' tem só '+nLyM+' dias com venda importados.');
+    if(!nLyW&&nLyM)avisos.push(nm+': sem vendas de '+_pgBR(wIniLY)+' a '+_pgBR(wFimLY)+'/'+wFimLY.slice(0,4)+'. O ritmo fica neutro (igual ao ano passado).');
+    else if(nLyW&&nLyW<PROG_JANELA-6)avisos.push(nm+': só '+nLyW+' dos '+PROG_JANELA+' dias de '+_pgBR(wIniLY)+' a '+_pgBR(wFimLY)+'/'+wFimLY.slice(0,4)+' estão importados. O ritmo pode sair distorcido.');
+    if(ultSetor[s]&&ultSetor[s]<_pgMais(D,-1))avisos.push(nm+': última venda importada em '+_pgBR(ultSetor[s])+'.');
+  });
+
+  return {mes:mes,mesLY:mesLY,nD:nD,nDLY:nDLY,D:D,diaD:diaD,wIni:wIni,wFim:wFim,wIniLY:wIniLY,wFimLY:wFimLY,
+    setores:S,prods:prods,parados:parados,semanas:semanas,avisos:avisos};
+}
+
+function _pgTotSetor(d,s){
+  var X=d.setores[s], prev=X.tyM;
+  for(var dd=d.diaD+1;dd<=d.nD;dd++)prev+=(X.prevDia[dd]||0);
+  return {ly:X.lyM,ritmo:X.ritmoR,prev:prev,vend:X.tyM};
+}
+
+// Produtos do setor escolhido, do maior para o menor faturamento previsto.
+// Sem busca, mostra os que somam 95% da previsão (o resto fica em "mostrar todos").
+function _pgLista(d,ss){
+  ss=ss||_pgSetoresSel();
+  var lista=d.prods.filter(function(p){return ss.indexOf(p.setor)>=0&&(p.prev>0.05||p.vend>0);});
+  lista.sort(function(a,b){return b.prevF-a.prevF;});
+  var tot=0;lista.forEach(function(p){tot+=Math.max(0,p.prevF);});
+  var corte=lista.length;
+  if(tot>0){var ac=0;for(var i=0;i<lista.length;i++){ac+=Math.max(0,lista[i].prevF);if(ac/tot>=0.95){corte=i+1;break;}}}
+  var termo=normNome(PROG.busca||''), vis;
+  if(termo)vis=lista.filter(function(p){return normNome(p.nome).indexOf(termo)>=0;});
+  else vis=PROG.todos?lista:lista.slice(0,corte);
+  return {lista:lista,vis:vis,ocultos:lista.length-corte};
+}
+
+// Dias mais fortes do ano passado (planejar reforço de produção)
+function _pgPicos(d,ss){
+  var arr=[],soma=0;
+  for(var dd=1;dd<=d.nDLY;dd++){
+    var v=0;ss.forEach(function(s){v+=d.setores[s].lyDia[dd]||0;});
+    if(v>0){arr.push({dd:dd,v:v});soma+=v;}
+  }
+  if(arr.length<5)return '';
+  var media=soma/arr.length;
+  arr.sort(function(a,b){return b.v-a.v;});
+  var top=arr.slice(0,3).sort(function(a,b){return a.dd-b.dd;});
+  var mm=d.mesLY.slice(5,7);
+  return '🔥 <b>Dias mais fortes de '+_pgNomeMes(d.mesLY,true)+':</b> '
+    +top.map(function(x){return String(x.dd).padStart(2,'0')+'/'+mm+' ('+_pgDow(d.mesLY,x.dd)+', '+(x.v/media).toLocaleString('pt-BR',{maximumFractionDigits:1})+'× a média do mês)';}).join(' · ')
+    +'. Em '+d.mes.slice(0,4)+' essas datas caem '+top.map(function(x){return _pgDow(d.mes,x.dd);}).join(', ')+'.';
+}
+
+// Famílias (panetone, chocotone): total de todas as versões e receitas que faltam
+function _pgFamilias(d,ss){
+  var out=[];
+  PROG_FAMILIAS.forEach(function(fam){
+    var mem=d.prods.filter(function(p){return fam.cods.indexOf(p.cod)>=0&&ss.indexOf(p.setor)>=0;});
+    if(!mem.length)return;
+    var t={n:mem.length,lyF:0,prevF:0,vendF:0,kg:{ly:0,prev:0,vend:0,falta:0},un:{ly:0,prev:0,vend:0,falta:0},
+      faltaKgEq:0,unSemPeso:0,sem:d.semanas.map(function(){return 0;})};
+    mem.forEach(function(p){
+      var b=p.un==='und'?t.un:t.kg;
+      b.ly+=p.ly;b.prev+=p.prev;b.vend+=p.vend;b.falta+=p.falta;
+      t.lyF+=p.lyM.f;t.prevF+=p.prevF;t.vendF+=p.vendF;
+      var pk=p.un==='und'?_pgPesoUn(p.cod,p.nome):1;
+      if(p.un==='und'&&!(pk>0)){t.unSemPeso+=p.falta;return;}
+      t.faltaKgEq+=p.falta*pk;
+      d.semanas.forEach(function(w,i){for(var dd=Math.max(w.ini,d.diaD+1);dd<=w.fim;dd++)t.sem[i]+=p.dia[dd-1].prev*pk;});
+    });
+    if(t.prevF<300&&t.lyF<300)return;   // fora de época
+    t.rend=_pgRend(_pgFicha(fam.ficha),'kg',fam.ficha);
+    t.receitas=t.rend>0?t.faltaKgEq/t.rend:null;
+    t.fam=fam;
+    out.push(t);
+  });
+  return out;
+}
+
+function _pgFamiliasHTML(d){
+  var h='';
+  _pgFamilias(d,_pgSetoresSel()).forEach(function(t){
+    var fam=t.fam, rec=function(kg){return t.rend>0?(kg/t.rend).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1}):'—';};
+    h+='<div class="card" style="border-left:4px solid var(--grn)"><div class="card-title">'+fam.emoji+' '+fam.nome+' — todas as versões'
+      +'<span class="sub">'+t.n+' código(s)</span></div>';
+    h+='<div class="kpi-grid" style="margin-bottom:10px">'
+      +'<div class="kpi"><div class="kpi-label">'+_pgNomeMes(d.mesLY,true)+' vendeu</div><div class="kpi-val" style="font-size:1.05rem">'+_pgKgUn(t.kg.ly,t.un.ly)+'</div><div class="kpi-sub">'+fmtR(t.lyF)+'</div></div>'
+      +'<div class="kpi dest"><div class="kpi-label">Previsão '+_pgNomeMes(d.mes,true)+'</div><div class="kpi-val" style="font-size:1.05rem">'+_pgKgUn(t.kg.prev,t.un.prev)+'</div><div class="kpi-sub">'+fmtR(t.prevF)+'</div></div>'
+      +'</div>';
+    if(t.receitas!==null){
+      h+='<div style="font-size:.8rem;line-height:1.5;margin-bottom:8px">Falta vender <b>'+_pgKgUn(t.kg.falta,t.un.falta)+'</b>'
+        +(d.diaD>0?' (já vendeu '+_pgKgUn(t.kg.vend,t.un.vend)+')':'')
+        +' ≈ <b style="color:var(--grn2);font-size:.95rem">'+rec(t.faltaKgEq)+' receitas</b> <span style="color:var(--gray);font-size:.7rem">(1 receita rende '+_pg1(t.rend)+' kg)</span></div>';
+      h+='<div style="display:flex;gap:6px;flex-wrap:wrap">';
+      d.semanas.forEach(function(w,i){
+        if(w.fim<=d.diaD)return;
+        h+='<div style="flex:1;min-width:64px;background:var(--grn-l);border-radius:8px;padding:6px 8px;text-align:center">'
+          +'<div style="font-size:.6rem;color:var(--gray);font-weight:600">'+String(w.ini).padStart(2,'0')+'–'+String(w.fim).padStart(2,'0')+'</div>'
+          +'<div style="font-size:.85rem;font-weight:800;color:var(--grn2)">'+rec(t.sem[i])+'</div>'
+          +'<div style="font-size:.58rem;color:var(--gray)">receitas</div></div>';
+      });
+      h+='</div>';
+      if(t.unSemPeso>0.5)h+='<div style="font-size:.68rem;color:#B45309;margin-top:8px">'+_pgFmtQ(t.unSemPeso,'und')+' un sem peso cadastrado não entram na conta das receitas. Cadastre o peso da unidade no CONFIG.</div>';
+    }else{
+      h+='<div style="font-size:.75rem;color:#B45309">Falta vender '+_pgKgUn(t.kg.falta,t.un.falta)+'. Sem rendimento na ficha '+fam.ficha+' para calcular as receitas.</div>';
+    }
+    h+='</div>';
+  });
+  return h;
+}
+
+function _pgNomeHTML(p){
+  var tag=p.tipo==='sazonal'?' <span title="Só vendeu nessa época no ano passado">🎄</span>'
+    :(p.tipo==='novo'?' <span title="Sem histórico no ano passado: usa a venda por dia de agora">🆕</span>':'');
+  return p.nome+' <span style="color:var(--gray);font-weight:500;font-size:.6rem">'+_pgUnTxt(p.un)+'</span>'+tag;
+}
+function _pgRitmoProdHTML(p){
+  if(p.tipo==='novo')return '<span style="color:var(--gray)">—</span>';
+  if(p.tipo==='sazonal')return _pgRitmoHTML(p.ritmo,'Usa o ritmo do setor')+' <span style="color:var(--gray);font-size:.58rem">setor</span>';
+  return _pgRitmoHTML(p.ritmo,p.w<0.6?'Vende pouco: a previsão segue mais o padrão do setor':'');
+}
+function _pgReceitas(p,q){
+  if(!(p.rend>0))return null;
+  return q/p.rend;
+}
+function _pgReceitasHTML(p,q){
+  var n=_pgReceitas(p,q);
+  if(n===null)return '<span style="color:var(--gray)">—</span>';
+  return '<span title="1 receita rende '+(p.un==='und'?_pgFmtQ(p.rend,'und'):_pg1(p.rend))+' '+_pgUnTxt(p.un)+'">'
+    +n.toLocaleString('pt-BR',{minimumFractionDigits:n<10?1:0,maximumFractionDigits:1})+'</span>';
+}
+
+function _pgTabMes(d,vis){
+  var comVenda=d.diaD>0;
+  var h='<div class="pscroll"><table class="ptable prog-t"><thead><tr><th>Produto</th><th>'+_pgNomeMes(d.mesLY,true)+'</th><th>Ritmo</th>'
+    +'<th>Previsão</th>'+(comVenda?'<th>Falta</th>':'')+'<th>Receitas</th></tr></thead><tbody>';
+  vis.forEach(function(p){
+    h+='<tr><td>'+_pgNomeHTML(p)+'</td>'
+      +'<td>'+(p.tipo==='novo'?'<span style="color:var(--gray)">—</span>':_pgFmtQ(p.ly,p.un))
+      +(p.diasFalta?' <span title="Faltou em '+p.diasFalta+' dia(s) de '+_pgNomeMes(d.mesLY,true)+' (vende todo dia). A previsão completa esses dias." style="cursor:help">🔧</span>':'')+'</td>'
+      +'<td>'+_pgRitmoProdHTML(p)+'</td>'
+      +'<td style="font-weight:800">'+_pgFmtQ(p.prev,p.un)+'</td>'
+      +(comVenda?'<td><b style="color:var(--grn2)">'+_pgFmtQ(p.falta,p.un)+'</b><div style="font-size:.56rem;color:#9CA3AF">vend. '+_pgFmtQ(p.vend,p.un)+'</div></td>':'')
+      +'<td>'+_pgReceitasHTML(p,p.falta)+'</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  h+='<div style="font-size:.66rem;color:var(--gray);margin-top:8px;line-height:1.5">'
+    +(comVenda?'<b>Falta</b> = previsão de '+String(d.diaD+1).padStart(2,'0')+' a '+_pgBR(_pgDia(d.mes,d.nD))+' (embaixo, o que já vendeu até '+_pgBR(d.D)+'). ':'')
+    +'<b>Receitas</b> = '+(comVenda?'o que falta':'a previsão')+' ÷ rendimento da ficha técnica. 🔧 = faltou produto em dias do ano passado (a previsão completa).</div>';
+  return h;
+}
+
+function _pgTabSemanas(d,vis){
+  var hoje=_pgISO(new Date()), hojeDia=hoje.slice(0,7)===d.mes?+hoje.slice(8,10):0;
+  var ss=_pgSetoresSel();
+  var h='<div class="pscroll"><table class="ptable prog-t"><thead><tr><th>Produto</th>';
+  d.semanas.forEach(function(w){
+    var atual=hojeDia>=w.ini&&hojeDia<=w.fim, rs=0;
+    for(var dd=w.ini;dd<=w.fim;dd++)ss.forEach(function(s){var X=d.setores[s];rs+=dd<=d.diaD?(X.tyDia[dd]||0):(X.prevDia[dd]||0);});
+    h+='<th class="'+(atual?'atual':'')+'">'+String(w.ini).padStart(2,'0')+'–'+String(w.fim).padStart(2,'0')+(atual?' ●':'')
+      +'<div style="font-weight:500;font-size:.56rem;opacity:.85">'+_pgRk(rs)+'</div></th>';
+  });
+  h+='<th>Falta</th></tr></thead><tbody>';
+  vis.forEach(function(p){
+    h+='<tr><td>'+_pgNomeHTML(p)+'</td>';
+    d.semanas.forEach(function(w){
+      var real=0,prev=0;
+      for(var dd=w.ini;dd<=w.fim;dd++){var x=p.dia[dd-1];if(dd<=d.diaD)real+=x.real||0;else prev+=x.prev;}
+      var cls=(hojeDia>=w.ini&&hojeDia<=w.fim)?' class="atual"':'';
+      if(w.fim<=d.diaD)h+='<td'+cls+' style="color:#9CA3AF">✓ '+_pgFmtQ(real,p.un)+'</td>';
+      else if(w.ini>d.diaD)h+='<td'+cls+' style="font-weight:700">'+_pgFmtQ(prev,p.un)+'</td>';
+      else h+='<td'+cls+'><b>'+_pgFmtQ(prev,p.un)+'</b><div style="font-size:.56rem;color:#9CA3AF">vend. '+_pgFmtQ(real,p.un)+'</div></td>';
+    });
+    h+='<td style="font-weight:800;color:var(--grn2)">'+_pgFmtQ(p.falta,p.un)+'</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  h+='<div style="font-size:.66rem;color:var(--gray);margin-top:8px;line-height:1.5">Semanas de segunda a domingo. ✓ = venda real (semana que já passou). '
+    +'● = semana de hoje: em cima o que falta vender, embaixo o que já vendeu. No cabeçalho, o R$ previsto da semana.</div>';
+  return h;
+}
+
+function _pgTabelaHTML(d){
+  var r=_pgLista(d);
+  var h='<div class="pills" style="margin-bottom:8px">'
+    +'<button class="pill'+(PROG.vista==='mes'?' on':'')+'" onclick="setProgVista(\'mes\')">Mês</button>'
+    +'<button class="pill'+(PROG.vista==='semanas'?' on':'')+'" onclick="setProgVista(\'semanas\')">Por semana</button></div>';
+  if(!r.vis.length)return h+'<div class="empty" style="padding:20px"><p>Nenhum produto encontrado.</p></div>';
+  h+=PROG.vista==='semanas'?_pgTabSemanas(d,r.vis):_pgTabMes(d,r.vis);
+  if(!PROG.busca&&(r.ocultos>0||PROG.todos)){
+    h+='<button class="pill" style="margin-top:10px" onclick="setProgTodos()">'
+      +(PROG.todos?'Mostrar só os principais':'Mostrar todos (+'+r.ocultos+' que vendem pouco)')+'</button>';
+  }
+  return h;
+}
+
+function _pgParadosHTML(d){
+  var ss=_pgSetoresSel();
+  var l=d.parados.filter(function(p){return ss.indexOf(p.setor)>=0&&p.lyM.f>=100;})
+    .sort(function(a,b){return b.lyM.f-a.lyM.f;});
+  if(!l.length)return '';
+  var h='<div class="card"><div class="card-title">⚠️ Vendia nessa época e parou<span class="sub">'+l.length+' produto(s)</span></div>'
+    +'<div style="font-size:.72rem;color:var(--gray);margin-bottom:8px;line-height:1.5">Venderam em '+_pgNomeMes(d.mesLY,true)
+    +' e nas mesmas semanas do ano passado, mas não venderam de '+_pgBR(d.wIni)+' a '+_pgBR(d.wFim)
+    +'. Ficaram fora da previsão. Confira se saíram de linha, mudaram de código ou estão em falta.</div>';
+  l.slice(0,15).forEach(function(p){
+    h+='<div class="rank-item"><div class="rank-nome">'+p.nome+'</div><div class="rank-val">'+_pgFmtQ(p.ly,p.un)+' '+_pgUnTxt(p.un)
+      +' <span class="rank-sub">'+fmtR(p.lyM.f)+'</span></div></div>';
+  });
+  if(l.length>15)h+='<div style="font-size:.7rem;color:var(--gray);margin-top:6px">+ '+(l.length-15)+' produto(s) menores.</div>';
+  return h+'</div>';
+}
+
+function _pgResumoHTML(d){
+  var com=d.diaD>0;
+  var h='<div class="card"><div class="card-title">💰 '+_pgNomeMes(d.mes)+' × '+_pgNomeMes(d.mesLY)
+    +'<span class="sub">vendas até '+_pgBR(d.D)+'</span></div>';
+  h+='<div class="pscroll"><table class="ptable"><thead><tr><th>Setor</th><th>'+_pgNomeMes(d.mesLY,true)+'</th><th>Ritmo</th><th>Previsão</th>'
+    +(com?'<th>Já vendido</th>':'')+'</tr></thead><tbody>';
+  var tot={ly:0,prev:0,vend:0,lyW:0,tyW:0};
+  ['PADARIA','CONFEITARIA'].forEach(function(s){
+    var t=_pgTotSetor(d,s), X=d.setores[s];
+    tot.ly+=t.ly;tot.prev+=t.prev;tot.vend+=t.vend;tot.lyW+=X.lyW;tot.tyW+=X.tyW;
+    h+='<tr><td>'+_pgNomeSetor(s)+'</td><td>'+fmtR(t.ly)+'</td><td>'+_pgRitmoHTML(t.ritmo)+'</td>'
+      +'<td style="font-weight:800">'+fmtR(t.prev)+'</td>'
+      +(com?'<td>'+fmtR(t.vend)+' <span style="color:var(--gray);font-size:.6rem">'+(t.prev>0?Math.round(t.vend/t.prev*100):0)+'%</span></td>':'')+'</tr>';
+  });
+  h+='<tr style="background:var(--grn-l)"><td><b>Total</b></td><td><b>'+fmtR(tot.ly)+'</b></td><td>'+_pgRitmoHTML(tot.lyW>0?tot.tyW/tot.lyW:null)+'</td>'
+    +'<td style="font-weight:800">'+fmtR(tot.prev)+'</td>'+(com?'<td><b>'+fmtR(tot.vend)+'</b></td>':'')+'</tr>';
+  h+='</tbody></table></div>';
+  h+='<div style="font-size:.68rem;color:var(--gray);margin-top:8px;line-height:1.5"><b>Ritmo</b> = venda em R$ de '+_pgBR(d.wIni)+' a '+_pgBR(d.wFim)
+    +' comparada com '+_pgBR(d.wIniLY)+' a '+_pgBR(d.wFimLY)+'/'+d.wFimLY.slice(0,4)+' (mesmos dias da semana).</div>';
+  if(d.avisos.length)h+='<div class="insight warn" style="margin:10px 0 0">⚠️ '+d.avisos.join('<br>⚠️ ')+'</div>';
+  return h+'</div>';
+}
+
+function _pgComoHTML(d){
+  return '<div style="font-size:.7rem;color:var(--gray);line-height:1.6;padding:2px 4px 18px">'
+    +'<b>Como a previsão é feita:</b> pega a venda por dia de cada produto agora ('+_pgBR(d.wIni)+' a '+_pgBR(d.wFim)
+    +') e aplica o desenho de '+_pgNomeMes(d.mesLY)+': quanto cada dia vendeu a mais ou a menos que um dia comum das mesmas semanas do ano passado. '
+    +'Na prática, é a venda de '+_pgNomeMes(d.mesLY,true)+' × o ritmo do produto. Produto que vende pouco segue mais o desenho do setor. '
+    +'Se um produto de venda diária faltou em algum dia do ano passado (🔧), a previsão completa esse dia. '
+    +'🎄 = só vendeu nessa época no ano passado (usa o ritmo do setor). 🆕 = sem histórico no ano passado (usa a venda por dia de agora). '
+    +'Dias que já passaram usam a venda real. Revenda e terceirizados ficam fora.</div>';
+}
+
+function _pgTopoHTML(){
+  var m0=_pgMesHoje(0), m1=_pgMesHoje(1);
+  function pill(on,txt,fn){return '<button class="pill'+(on?' on':'')+'" onclick="'+fn+'">'+txt+'</button>';}
+  var h='<div class="insight"><strong>🗓️ Programação do mês.</strong> Quanto cada produto deve vender: o que vendeu no mesmo mês do ano passado, ajustado pelo ritmo de venda das últimas 4 semanas.</div>';
+  h+='<div class="pills">'+pill(PROG.mes===m0,_pgNomeMes(m0)+' · este mês',"setProgMes('"+m0+"')")
+    +pill(PROG.mes===m1,_pgNomeMes(m1)+' · próximo',"setProgMes('"+m1+"')")+'</div>';
+  h+='<div class="pills" style="align-items:center">'+['TODOS','PADARIA','CONFEITARIA'].map(function(s){
+      return pill(PROG.setor===s,s==='TODOS'?'Todos':_pgNomeSetor(s),"setProgSetor('"+s+"')");
+    }).join('')
+    +'<button class="pill" style="margin-left:auto" onclick="imprimirProgramacao()">🖨️ Imprimir</button></div>';
+  return h;
+}
+
+function setProgMes(m){if(m===PROG.mes)return;PROG.mes=m;renderProgramacao();}
+function setProgSetor(s){PROG.setor=s;renderProgramacao();}
+function setProgVista(v){PROG.vista=v;_pgAtualizaTabela();}
+function setProgTodos(){PROG.todos=!PROG.todos;_pgAtualizaTabela();}
+function onProgBusca(v){PROG.busca=v;_pgAtualizaTabela();}
+function _pgAtualizaTabela(){
+  var d=PROG_CACHE[PROG.mes], b=document.getElementById('progTabelaBox');
+  if(b&&d&&!d.erro)b.innerHTML=_pgTabelaHTML(d);
+}
+
+function renderProgramacao(){
+  var box=document.getElementById('programacaoBox');if(!box)return;
+  if(!PROG.mes)PROG.mes=_pgMesHoje(0);
+  var mes=PROG.mes, d=PROG_CACHE[mes], h=_pgTopoHTML();
+  if(!d){
+    box.innerHTML=h+'<div class="loading"><div class="spin"></div>Buscando as vendas de '+_pgNomeMes(_pgMesLY(mes))+' e o ritmo das últimas 4 semanas...</div>';
+    if(!PROG.carregando){
+      PROG.carregando=true;
+      _pgCalcular(mes).then(function(r){PROG_CACHE[mes]=r;},function(e){
+        console.log('Erro na programação:',e);
+        PROG_CACHE[mes]={mes:mes,erro:'Não foi possível carregar as vendas ('+((e&&e.message)||e)+'). Tente de novo.',temp:true};
+      }).then(function(){
+        PROG.carregando=false;
+        var pane=document.getElementById('pane-programacao');
+        if(pane&&pane.classList.contains('on'))renderProgramacao();
+        if(PROG_CACHE[mes]&&PROG_CACHE[mes].temp)delete PROG_CACHE[mes];   // erro de rede: tenta de novo na próxima vez
+      });
+    }
+    return;
+  }
+  if(d.erro){box.innerHTML=h+'<div class="empty"><div class="empty-ico">🗓️</div><p>'+d.erro+'</p></div>';return;}
+  var ss=_pgSetoresSel();
+  h+=_pgResumoHTML(d);
+  h+='<div class="card"><div class="card-title">📅 Dia a dia: '+_pgNomeMes(d.mesLY,true)+' × '+_pgNomeMes(d.mes,true)
+    +'<span class="sub">'+(ss.length>1?'padaria + confeitaria':_pgNomeSetor(ss[0]).toLowerCase())+' · R$ por dia</span></div>'
+    +'<div class="chart-box"><canvas id="chProg"></canvas></div>';
+  var pic=_pgPicos(d,ss);
+  if(pic)h+='<div style="font-size:.74rem;color:var(--brown);margin-top:10px;line-height:1.5">'+pic+'</div>';
+  h+='</div>';
+  h+=_pgFamiliasHTML(d);
+  h+='<div class="card"><div class="card-title">📋 Por produto<span class="sub">maior venda prevista primeiro</span></div>'
+    +'<input type="text" class="psearch" placeholder="Buscar produto..." value="'+String(PROG.busca||'').replace(/"/g,'&quot;')+'" oninput="onProgBusca(this.value)">'
+    +'<div id="progTabelaBox">'+_pgTabelaHTML(d)+'</div></div>';
+  h+=_pgParadosHTML(d);
+  h+=_pgComoHTML(d);
+  box.innerHTML=h;
+  setTimeout(drawProgChart,50);
+}
+
+function drawProgChart(){
+  var d=PROG_CACHE[PROG.mes];if(!d||d.erro)return;
+  var el=document.getElementById('chProg');if(!el||typeof Chart==='undefined')return;
+  destroyChart('chProg');
+  var ss=_pgSetoresSel(), ly=[], real=[], prev=[], labels=[];
+  for(var dd=1;dd<=d.nD;dd++){
+    var a=0,b=0,c=0;
+    ss.forEach(function(s){
+      var X=d.setores[s];
+      a+=dd<=d.nDLY?(X.lyDia[dd]||0):0;
+      if(dd<=d.diaD)b+=X.tyDia[dd]||0;else c+=X.prevDia[dd]||0;
+    });
+    labels.push(String(dd));
+    ly.push(Math.round(a));
+    real.push(dd<=d.diaD?Math.round(b):null);
+    prev.push(dd>d.diaD?Math.round(c):null);
+  }
+  var mm=d.mes.slice(5,7);
+  charts['chProg']=new Chart(el,{type:'bar',
+    data:{labels:labels,datasets:[
+      {label:_pgNomeMes(d.mesLY,true),data:ly,backgroundColor:'#D1D5DB',stack:'ano',borderRadius:2},
+      {label:'Vendido',data:real,backgroundColor:CORES.grn,stack:'hoje',borderRadius:2},
+      {label:'Previsão',data:prev,backgroundColor:'#A7D9BC',stack:'hoje',borderRadius:2}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
+        tooltip:{filter:function(it){return it.parsed.y>0;},callbacks:{
+          title:function(it){var x=+it[0].label;return String(x).padStart(2,'0')+'/'+mm+' · '+_pgDow(d.mes,x)+' (em '+d.mesLY.slice(0,4)+' foi '+_pgDow(d.mesLY,x)+')';},
+          label:function(c){return c.dataset.label+': '+fmtR(c.parsed.y);}}}},
+      scales:{x:{stacked:true,grid:{display:false},ticks:{font:{size:9},autoSkip:false,maxRotation:0,callback:function(v,i){var n=i+1;return (n===1||n%5===0)?String(n):'';}}},
+        y:{stacked:true,ticks:{font:{size:9},callback:function(v){return v>=1000?(v/1000)+'k':v;}}}}}});
+}
+
+// ── IMPRESSÃO: programação completa do setor (todos os produtos, com as semanas) ──
+function imprimirProgramacao(){
+  var d=PROG_CACHE[PROG.mes];
+  if(!d||d.erro){alert('Espere a programação carregar.');return;}
+  var dataStr=new Date().toLocaleDateString('pt-BR');
+  var hoje=_pgISO(new Date()), hojeDia=hoje.slice(0,7)===d.mes?+hoje.slice(8,10):0;
+  var td='padding:4px 5px;border-bottom:1px solid #eee;text-align:right;';
+  var h='<div style="font-family:\'Plus Jakarta Sans\',sans-serif;color:#1C1C1A;max-width:820px;margin:0 auto;">';
+  _pgSetoresSel().forEach(function(s,i){
+    var t=_pgTotSetor(d,s), com=d.diaD>0;
+    if(i>0)h+='<div style="break-before:page;page-break-before:always"></div>';
+    h+='<div style="display:flex;align-items:center;gap:12px;border-bottom:3px solid #1B4332;padding-bottom:12px;margin-bottom:12px;">'
+      +'<div style="width:40px;height:40px;background:#1B4332;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:18px;">G</div>'
+      +'<div><div style="font-size:18px;font-weight:800;color:#1B4332;">Programação de '+_pgNomeMes(d.mes)+' · '+_pgNomeSetor(s)+'</div>'
+      +'<div style="font-size:11px;color:#6B7280;">Supermercado MG · previsão = venda de '+_pgNomeMes(d.mesLY)+' × ritmo atual · vendas até '+_pgBR(d.D)+'/'+d.D.slice(0,4)+' · impresso em '+dataStr+'</div></div></div>';
+    function box(lbl,val,bg,cor){return '<div style="flex:1;background:'+bg+';border-radius:8px;padding:9px 10px;"><div style="font-size:9px;color:'+cor+';text-transform:uppercase;font-weight:700;">'+lbl+'</div><div style="font-size:16px;font-weight:800;color:'+cor+';">'+val+'</div></div>';}
+    h+='<div style="display:flex;gap:8px;margin-bottom:10px;">'
+      +box(_pgNomeMes(d.mesLY,true)+' vendeu',fmtR(t.ly),'#F4F4F2','#1C1C1A')
+      +box('Ritmo atual',t.ritmo?_pgPct(t.ritmo):'—','#F4F4F2','#1C1C1A')
+      +box('Previsão '+_pgNomeMes(d.mes,true),fmtR(t.prev),'#EAF4EF','#1B4332')
+      +(com?box('Já vendido',fmtR(t.vend),'#F4F4F2','#1C1C1A'):'')+'</div>';
+    var pic=_pgPicos(d,[s]);
+    if(pic)h+='<div style="font-size:10.5px;margin-bottom:8px;">'+pic+'</div>';
+    _pgFamilias(d,[s]).forEach(function(f){
+      if(f.receitas===null)return;
+      h+='<div style="font-size:10.5px;background:#EAF4EF;border-radius:8px;padding:7px 10px;margin-bottom:8px;">'+f.fam.emoji+' <b>'+f.fam.nome+' (todas as versões):</b> falta '+_pgKgUn(f.kg.falta,f.un.falta)
+        +' ≈ <b>'+f.receitas.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' receitas</b> (1 receita rende '+_pg1(f.rend)+' kg) · por semana: '
+        +d.semanas.map(function(w,j){if(w.fim<=d.diaD)return '';return String(w.ini).padStart(2,'0')+'–'+String(w.fim).padStart(2,'0')+': '+(f.sem[j]/f.rend).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});}).filter(Boolean).join(' · ')
+        +(f.unSemPeso>0.5?' · '+_pgFmtQ(f.unSemPeso,'und')+' un sem peso fora da conta':'')+'</div>';
+    });
+    var lista=d.prods.filter(function(p){return p.setor===s&&(p.prev>0.05||p.vend>0);}).sort(function(a,b){return b.prevF-a.prevF;});
+    h+='<table style="width:100%;border-collapse:collapse;font-size:9.5px;"><thead><tr style="background:#1B4332;color:#fff;">'
+      +'<th style="padding:5px;text-align:left;">Produto</th><th style="padding:5px;text-align:right;">'+_pgNomeMes(d.mesLY,true)+'</th>'
+      +'<th style="padding:5px;text-align:right;">Ritmo</th><th style="padding:5px;text-align:right;">Previsão</th>';
+    d.semanas.forEach(function(w){
+      var at=hojeDia>=w.ini&&hojeDia<=w.fim;
+      h+='<th style="padding:5px;text-align:right;'+(at?'background:#2D6A4F;':'')+'">'+String(w.ini).padStart(2,'0')+'–'+String(w.fim).padStart(2,'0')+'</th>';
+    });
+    h+='<th style="padding:5px;text-align:right;">Falta</th><th style="padding:5px;text-align:right;">Receitas</th></tr></thead><tbody>';
+    lista.forEach(function(p,k){
+      var tag=(p.tipo==='sazonal'?' 🎄':(p.tipo==='novo'?' 🆕':''))+(p.diasFalta?' 🔧':'');
+      h+='<tr style="background:'+(k%2?'#FAFAF8':'#fff')+';"><td style="'+td+'text-align:left;font-weight:600;">'+p.nome+' <span style="color:#999;font-size:8px;">'+_pgUnTxt(p.un)+'</span>'+tag+'</td>'
+        +'<td style="'+td+'color:#666;">'+(p.tipo==='novo'?'—':_pgFmtQ(p.ly,p.un))+'</td>'
+        +'<td style="'+td+'color:#666;">'+(p.tipo==='novo'?'—':_pgPct(p.ritmo))+'</td>'
+        +'<td style="'+td+'font-weight:800;">'+_pgFmtQ(p.prev,p.un)+'</td>';
+      d.semanas.forEach(function(w){
+        var real=0,prev=0;
+        for(var dd=w.ini;dd<=w.fim;dd++){var x=p.dia[dd-1];if(dd<=d.diaD)real+=x.real||0;else prev+=x.prev;}
+        var at=hojeDia>=w.ini&&hojeDia<=w.fim, bg=at?'background:#EEF7F1;':'';
+        if(w.fim<=d.diaD)h+='<td style="'+td+bg+'color:#aaa;">✓ '+_pgFmtQ(real,p.un)+'</td>';
+        else h+='<td style="'+td+bg+'font-weight:700;">'+_pgFmtQ(prev,p.un)+'</td>';
+      });
+      var rc=_pgReceitas(p,p.falta);
+      h+='<td style="'+td+'font-weight:800;color:#1B4332;">'+_pgFmtQ(p.falta,p.un)+'</td>'
+        +'<td style="'+td+'">'+(rc===null?'—':rc.toLocaleString('pt-BR',{minimumFractionDigits:rc<10?1:0,maximumFractionDigits:1}))+'</td></tr>';
+    });
+    h+='</tbody></table>';
+    h+='<div style="margin-top:10px;padding:9px 10px;background:#F4F4F2;border-radius:8px;font-size:9.5px;color:#444;line-height:1.55;">'
+      +'<b>Previsão</b> = venda de cada dia de '+_pgNomeMes(d.mesLY)+' × ritmo do produto ('+_pgBR(d.wIni)+' a '+_pgBR(d.wFim)+' comparado com os mesmos dias da semana do ano passado). '
+      +'Semanas de segunda a domingo: ✓ = venda real; os outros números são a previsão do que falta. <b>Receitas</b> = falta ÷ rendimento da ficha técnica. '
+      +'🎄 só vendeu nessa época no ano passado · 🆕 sem histórico (usa a venda por dia de agora) · 🔧 faltou produto em dias do ano passado (completado).</div>';
+  });
+  h+='<div style="font-size:9px;color:#999;margin-top:12px;text-align:center;border-top:1px solid #eee;padding-top:8px;">GestFood · Programação do mês · '+dataStr+'</div></div>';
+  document.getElementById('printArea').innerHTML=h;
+  setTimeout(function(){window.print();},400);
+}
+
 async function iniciarDashboard(){
   try{
     var abcBanco=await montarABCdoBanco();

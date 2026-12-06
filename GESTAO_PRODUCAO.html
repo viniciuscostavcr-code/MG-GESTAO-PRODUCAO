@@ -1441,25 +1441,13 @@ async function carregarCurvaABC(){
     var total=itens.reduce(function(s,x){return s+x.fat;},0);
     if(total<=0)return (ABC_VENDAS[SETOR]=mapa);
 
-    // Cortes da curva. Quando um produto domina o faturamento (caso do pão francês),
-    // o Pareto puro deixaria pouquíssimos itens em A — então também garantimos
-    // um mínimo por posição: os 20% de maior giro entram em A, os 50% seguintes em B.
-    var CORTE_A=0.65, CORTE_B=0.90;      // % do faturamento acumulado
-    var POS_A=Math.ceil(itens.length*0.20);
-    var POS_B=Math.ceil(itens.length*0.50);
+    // Curva ABC = MESMO critério do Dashboard: A = produtos que somam os
+    // primeiros 80% do faturamento do setor · B = até 95% · C = o restante.
     var acum=0;
     itens.forEach(function(x,i){
-      acum+=x.fat;
-      var pctAcum=acum/total;
-      var porValor = pctAcum<=CORTE_A ? 'A' : (pctAcum<=CORTE_B ? 'B' : 'C');
-      var porPos   = (i<POS_A) ? 'A' : ((i<POS_B) ? 'B' : 'C');
-      // Fica com a classificação mais alta das duas
-      var ord={A:0,B:1,C:2};
-      var classeFinal = (ord[porValor]<=ord[porPos]) ? porValor : porPos;
-      mapa[x.cod] = classeFinal;
-      // Guarda a posição no ranking de faturamento — usado para ordenar
-      // os produtos dentro de cada categoria (mais vendido primeiro)
-      mapa['_pos_'+x.cod] = i;
+      var antes=acum/total; acum+=x.fat;
+      mapa[x.cod] = antes<0.80 ? 'A' : (antes<0.95 ? 'B' : 'C');
+      mapa['_pos_'+x.cod] = i;   // posição no ranking (ordem da produção)
     });
     mapa._ok=true;
     mapa._total=total;
@@ -1471,11 +1459,14 @@ async function carregarCurvaABC(){
 
 // Classe do produto: curva de vendas quando disponível, senão o cadastro
 function _classeProduto(p,curva){
-  if(curva&&curva._ok){
-    var cod=String(p.cod||'').trim().replace(/^0+/,'');
-    if(cod&&curva[cod])return curva[cod];
+  // Só vendas: produto sem venda nos últimos 30 dias = C.
+  // Para priorizar um produto, use a ⭐ Foco do mês.
+  var c=curva||ABC_VENDAS[SETOR];
+  if(c&&c._ok){
+    var cod=String(p&&p.cod||'').trim().replace(/^0+/,'');
+    if(cod&&c[cod])return c[cod];
   }
-  return _getClasse(p.id);
+  return 'C';
 }
 
 
@@ -3110,11 +3101,9 @@ function _getStatus(prodId) {
 }
 
 function _getClasse(prodId) {
-  const cfg = CK_CFG[prodId];
-  if (!cfg) return 'C';
-  if (cfg.classe === 'A' || cfg.classe === 'B' || cfg.classe === 'C') return cfg.classe;
-  // fallback: prioritario=true → A, senão B
-  return cfg.prioritario ? 'A' : 'B';
+  // A classe vem SÓ da curva de vendas (a do cadastro no CONFIG não é mais usada)
+  var p=(TODOS_PRODS||[]).find(function(x){ return x.id===prodId; });
+  return p ? _classeProduto(p, ABC_VENDAS[SETOR]) : 'C';
 }
 
 function _sortKey(p) {

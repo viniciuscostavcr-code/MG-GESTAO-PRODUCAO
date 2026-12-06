@@ -342,7 +342,7 @@ input:focus,select:focus{border-color:var(--grn);background:#fff;}
     </div>
     <div class="r2" style="margin-top:8px;">
       <div class="fg"><label>Validade (dias)</label><input type="number" id="mpVal" min="1" step="1" placeholder="1"></div>
-      <div class="fg"><label>ABC</label>
+      <div class="fg" style="display:none;"><label>ABC</label>
         <select id="mpAbc">
           <option value="A">🔴 A</option>
           <option value="B">🟡 B</option>
@@ -365,7 +365,7 @@ input:focus,select:focus{border-color:var(--grn);background:#fff;}
       <div class="ck-sec-ttl">⚙️ Configurações do Checklist</div>
 
       <!-- Classe ABC (substitui toggle prioritário) -->
-      <div class="fg" style="margin-bottom:4px;">
+      <div class="fg" style="margin-bottom:4px;display:none;">
         <label>Classificação ABC</label>
         <select id="ckClasse" style="background:#fff;min-height:44px;font-size:16px;">
           <option value="A">🔴 Classe A — Crítico</option>
@@ -794,7 +794,7 @@ function renderProds(){
       <div class="prod-ico">${ICO_SETOR[p.setor]||'📦'}</div>
       <div class="prod-info">
         <div class="prod-nm">${p.nome}${!p.ativo?' <span style="font-size:.58rem;background:var(--red-l);color:var(--red);padding:1px 5px;border-radius:4px;">inativo</span>':''}</div>
-        <div class="prod-mt">${p.setor} · ${p.unidade} · COD: ${p.cod||'—'} · ${p.abc||'C'}</div>
+        <div class="prod-mt">${p.setor} · ${p.unidade} · COD: ${p.cod||'—'}</div>
         ${badges.length ? `<div class="prod-badges">${badges.join('')}</div>` : ''}
       </div>
       <div class="prod-acts">
