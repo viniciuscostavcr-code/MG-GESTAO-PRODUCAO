@@ -342,6 +342,8 @@ input:focus,select:focus{border-color:var(--grn);background:#fff;}
     </div>
     <div class="r2" style="margin-top:8px;">
       <div class="fg"><label>Validade (dias)</label><input type="number" id="mpVal" min="1" step="1" placeholder="1"></div>
+      <div class="fg"><label>Peso de 1 unidade (kg)</label><input type="number" id="mpPeso" min="0" step="any" placeholder="ex.: 0,45">
+        <div style="font-size:.62rem;color:var(--gray);margin-top:3px;">Para produto em UND: peso médio de 1 unidade pronta</div></div>
       <div class="fg" style="display:none;"><label>ABC</label>
         <select id="mpAbc">
           <option value="A">🔴 A</option>
@@ -815,6 +817,7 @@ function abrirNovoProd(){
   document.getElementById('mpMin').value='';
   document.getElementById('mpMax').value='';
   document.getElementById('mpVal').value='1';
+  document.getElementById('mpPeso').value='';
   document.getElementById('mpAbc').value='C';
   document.getElementById('mpCat').value=''; _preencherGrupos();
   _preencherSetorSelect('mpSetor','PADARIA');
@@ -841,6 +844,7 @@ function editarProd(id){
   document.getElementById('mpMin').value=p.min_estoque||0;
   document.getElementById('mpMax').value=p.max_estoque||0;
   document.getElementById('mpVal').value=p.validade||1;
+  document.getElementById('mpPeso').value=(parseFloat(p.peso_unidade_kg)>0)?p.peso_unidade_kg:'';
   document.getElementById('mpAbc').value=p.abc||'C';
   document.getElementById('mpCat').value=p.categoria||''; _preencherGrupos();
   document.getElementById('mpUnd').value=(p.unidade||'kg').toLowerCase();
@@ -898,7 +902,9 @@ async function salvarProd(){
   const val=parseInt(document.getElementById('mpVal').value)||1;
   const abc=document.getElementById('mpAbc').value;
   const id=_editId||(cod||Date.now().toString());
-  const dados={id,nome,cod,setor,unidade:und,min_estoque:min,max_estoque:max,validade:val,abc,ativo:true};
+  const peso=parseFloat(String(document.getElementById('mpPeso').value).replace(',','.'))||0;
+  const dados={id,nome,cod,setor,unidade:und,min_estoque:min,max_estoque:max,validade:val,abc,ativo:true,
+    peso_unidade_kg:peso>0?peso:null};
   // Categoria (grupo de produção) é definida na organização dos grupos, não
   // aqui. Produto NOVO começa sem grupo; produto EDITADO mantém o que tinha —
   // antes este campo ia sempre vazio e apagava o grupo a cada edição.
